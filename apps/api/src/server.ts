@@ -6,6 +6,7 @@ import type { Config } from './config.js';
 import { verifySignature } from './github/signature.js';
 import { registerApi, type ApiDeps } from './routes/api.js';
 import { openApiDocument } from './routes/openapi.js';
+import { validMetricsToken } from './ops/metrics.js';
 
 /** Minimal storage the webhook route needs; the real one is Prisma, tests pass a fake. */
 export interface DeliveryStore {
@@ -61,6 +62,10 @@ export async function buildServer(cfg: Config, store: DeliveryStore, api?: ApiDe
     }
   });
   app.get('/openapi.json', async () => openApiDocument);
+  if (cfg.METRICS_TOKEN && metrics) app.get('/metrics', async (req, reply) => {
+    if (!validMetricsToken(cfg.METRICS_TOKEN!, req.headers.authorization)) return reply.code(401).send({ error: 'unauthorized' });
+    return reply.type('text/plain; version=0.0.4; charset=utf-8').send(await metrics());
+  });
   if (api) registerApi(app, api);
 
   app.post('/github/webhooks', async (req, reply) => {
