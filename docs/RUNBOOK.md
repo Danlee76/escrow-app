@@ -8,6 +8,8 @@
 ## Running the processes
 - API: `pnpm --filter @skillescrow/api dev` (needs Postgres, Redis). Worker: `pnpm --filter @skillescrow/api worker` (indexer, webhook consumer, relayer when `RELAYER_SECRET` is set, alerts, reminders).
 - Alerts go to `ALERT_WEBHOOK_URL` (once per message per hour).
+- Set `INDEXER_LAG_ALERT_LEDGERS` (default 60) and `INDEXER_LAG_ALERT_MINUTES` (default 5) on the worker. It checks every minute and alerts only after lag stays above the threshold for the full duration.
+- Set `METRICS_TOKEN` (at least 16 characters) on the API to enable `GET /metrics`. Scrape with `Authorization: Bearer <token>`; `indexer_lag_ledgers` is omitted until the first cursor is saved.
 - Health probes (API):
   - `GET /livez` is **liveness**. It checks the process only (always 200 while the server is up) and is not rate limited. Use it for restart decisions; an RPC blip or a lagging indexer must never restart a healthy API.
   - `GET /readyz` is **readiness**. It runs the dependency checks and returns 503 when the DB, RPC or Redis is down or the indexer is over 60 ledgers behind. Use it for traffic routing and alerting, never for restarts.
@@ -54,7 +56,7 @@
 - **When to escalate:** If multiple payouts fail with contract errors (`InvalidStatus`, authorization errors) or repeated RPC errors.
 
 ### <a id="alert-indexer-lag"></a>`Indexer is <N> ledgers behind`
-- **What it means:** `latestLedger - IndexerCursor.ledger > 60` (~5 minutes behind chain tip).
+- **What it means:** `latestLedger - IndexerCursor.ledger` stayed above `INDEXER_LAG_ALERT_LEDGERS` for `INDEXER_LAG_ALERT_MINUTES`. The defaults are 60 ledgers for 5 minutes.
 - **Likely causes:** Worker process stopped/crashed, Stellar RPC rate limiting or downtime, or cursor fell outside RPC retention.
 - **First actions:** Check worker logs and RPC health (`GET /health`). Restart the worker if stopped; if the cursor is outside retention, the indexer replays from the last stored ledger and alerts with the skipped ledger gap (see below).
 - **When to escalate:** If lag continues growing despite a healthy worker and reachable RPC.
