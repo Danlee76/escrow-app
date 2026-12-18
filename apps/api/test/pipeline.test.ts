@@ -93,6 +93,12 @@ describe('runPrReview', () => {
     expect(await runPrReview(deps({ maxPerRepoPerDay: 2 }), 501n)).toBe('rate_limited');
     expect(modelCalls).toHaveLength(2);
   });
+  it('enforces the global daily token budget before calling the model', async () => {
+    await pr(500n, 3);
+    await db.aiReview.create({ data: { prId: 500n, bountyId: 1n, headSha: 'old', model: 'test-model', promptVersion: 'old', verdict: 'needs_human', score: 0, result: {}, flags: [], inputTokens: 90, outputTokens: 10 } });
+    expect(await runPrReview(deps({ maxTokensPerDay: 100 } ), 500n)).toBe('rate_limited');
+    expect(modelCalls).toHaveLength(0);
+  });
   it('a model that returns invalid output twice ends as needs_human', async () => {
     await pr(500n, 3);
     model = { nonsense: true };
