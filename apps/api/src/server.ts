@@ -5,6 +5,7 @@ import type { Config } from './config.js';
 import { verifySignature } from './github/signature.js';
 import { registerApi, type ApiDeps } from './routes/api.js';
 import { openApiDocument } from './routes/openapi.js';
+import { validMetricsToken } from './ops/metrics.js';
 
 /** Minimal storage the webhook route needs; the real one is Prisma, tests pass a fake. */
 export interface DeliveryStore {
@@ -13,7 +14,7 @@ export interface DeliveryStore {
   enqueue(id: string, event: string, payload: unknown): Promise<void>;
 }
 
-export async function buildServer(cfg: Config, store: DeliveryStore, api?: ApiDeps, health?: () => Promise<{ ok: boolean }>): Promise<FastifyInstance> {
+export async function buildServer(cfg: Config, store: DeliveryStore, api?: ApiDeps, health?: () => Promise<{ ok: boolean }>, metrics?: () => Promise<string>): Promise<FastifyInstance> {
   // trustProxy makes req.ip the real client (from X-Forwarded-For) rather than the proxy, which the global and
   // anonymous rate limits key on. Without it every user behind Render/Vercel shares one limit.
   const app = Fastify({
@@ -43,6 +44,10 @@ export async function buildServer(cfg: Config, store: DeliveryStore, api?: ApiDe
   // Kept for existing monitors and docs; same as /readyz.
   app.get('/health', readiness);
   app.get('/openapi.json', async () => openApiDocument);
+  if (cfg.METRICS_TOKEN && metrics) app.get('/metrics', async (req, reply) => {
+    if (!validMetricsToken(cfg.METRICS_TOKEN!, req.headers.authorization)) return reply.code(401).send({ error: 'unauthorized' });
+    return reply.type('text/plain; version=0.0.4; charset=utf-8').send(await metrics());
+  });
   if (api) registerApi(app, api);
 
   app.post('/github/webhooks', async (req, reply) => {
