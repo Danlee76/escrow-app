@@ -47,6 +47,8 @@ export function parseTrustProxy(raw: string): { ok: true; value: TrustProxy } | 
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   LOG_LEVEL: z.string().default('info'),
+  // Dedicated high-entropy token for Prometheus. Without it /metrics is disabled.
+  METRICS_TOKEN: z.string().min(32).optional(),
   PORT: z.coerce.number().int().default(3001),
   DATABASE_URL: z.string().min(1),
   REDIS_URL: z.string().default('redis://localhost:6379'),
@@ -70,6 +72,7 @@ const schema = z.object({
   AI_MODEL: z.string().default('claude-sonnet-5-5'),
   AI_MAX_REVIEWS_PER_PR_PER_DAY: z.coerce.number().int().min(1).default(5),
   AI_MAX_REVIEWS_PER_REPO_PER_DAY: z.coerce.number().int().min(1).default(50),
+  AI_MAX_TOKENS_PER_DAY: z.coerce.number().int().min(1).default(250_000),
   EXPLORER_TX_URL_TEMPLATE: z.string().default('https://stellar.expert/explorer/testnet/tx/{hash}'),
   RELAYER_SECRET: z.string().regex(/^S[A-Z2-7]{55}$/).optional(),
   RELAYER_MIN_XLM_ALERT: z.coerce.number().default(50),
@@ -77,6 +80,8 @@ const schema = z.object({
   INDEXER_LAG_ALERT_MINUTES: z.coerce.number().positive().default(5),
   METRICS_TOKEN: z.string().min(16).optional(),
   ALERT_WEBHOOK_URL: z.string().url().optional(),
+  /** A payout left SUBMITTED longer than this raises an alert with its bounty and tx hash (#87). */
+  ALERT_SUBMITTED_STALE_MINUTES: z.coerce.number().positive().default(10),
   TOKEN_USDC_CONTRACT_ID: z.string().default(''),
   TOKEN_XLM_CONTRACT_ID: z.string().default(''),
   // Behind Render/Vercel/any proxy, req.ip is the proxy unless told how many hops (or which CIDRs) to trust.

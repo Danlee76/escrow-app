@@ -1,6 +1,6 @@
 import { loadConfig, loadDotEnv } from './config.js';
 import { createDb } from './db.js';
-import { createChain } from './chain/client.js';
+import { assertRpcNetworkPassphrase, createChain } from './chain/client.js';
 import { webhookProducer } from './worker/queue.js';
 import { healthReport } from './ops/health.js';
 import { collectIndexerLagMetrics } from './ops/metrics.js';
@@ -19,10 +19,12 @@ const store: DeliveryStore = {
     try { await db.webhookDelivery.create({ data: { id, event } }); return true; }
     catch (e) { if ((e as { code?: string }).code === 'P2002') return false; throw e; }
   },
+  remove: async (id) => { await db.webhookDelivery.deleteMany({ where: { id } }); },
   enqueue: (id, event, payload) => producer.enqueue(id, event, payload),
 };
 
 const chain = createChain({ rpcUrl: cfg.STELLAR_RPC_URL, networkPassphrase: cfg.STELLAR_NETWORK_PASSPHRASE, contractId: cfg.BOUNTY_CONTRACT_ID });
+await assertRpcNetworkPassphrase(chain.server, cfg.STELLAR_NETWORK_PASSPHRASE);
 // a late wallet link must continue payouts that were waiting for it (BUILD_SPEC 11.3)
 const gh = cfg.GITHUB_APP_ID && cfg.GITHUB_APP_PRIVATE_KEY ? createGithubClient({ appId: cfg.GITHUB_APP_ID, privateKey: cfg.GITHUB_APP_PRIVATE_KEY }) : null;
 const payoutDeps = {

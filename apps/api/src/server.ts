@@ -1,3 +1,4 @@
+import { authorizedMetricsRequest } from './ops/metrics.js';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
@@ -11,6 +12,8 @@ import { validMetricsToken } from './ops/metrics.js';
 export interface DeliveryStore {
   /** returns false if the delivery id was already seen */
   insert(id: string, event: string): Promise<boolean>;
+  /** forgets a delivery id whose enqueue failed, so the redelivery is processed instead of ignored */
+  remove(id: string): Promise<void>;
   enqueue(id: string, event: string, payload: unknown): Promise<void>;
 }
 
@@ -43,6 +46,21 @@ export async function buildServer(cfg: Config, store: DeliveryStore, api?: ApiDe
   app.get('/readyz', readiness);
   // Kept for existing monitors and docs; same as /readyz.
   app.get('/health', readiness);
+  // Monitoring is always authenticated. No configured token means a disabled endpoint.
+  // Avoid returning partial or stale series when the DB, Redis or RPC is unavailable.
+  app.get('/metrics', { config: { rateLimit: false } }, async (req, reply) => {
+    if (!cfg.METRICS_TOKEN) return reply.code(503).send('metrics not configured');
+    if (!authorizedMetricsRequest(cfg.METRICS_TOKEN, req.headers.authorization)) {
+      return reply.header('www-authenticate', 'Bearer realm="metrics"').code(401).send('unauthorized');
+    }
+    if (!metrics) return reply.code(503).send('metrics collector not configured');
+    try {
+      return reply.header('content-type', 'text/plain; version=0.0.4; charset=utf-8').send(await metrics());
+    } catch (error) {
+      req.log.error({ err: error }, 'metrics collection failed');
+      return reply.code(503).send('metrics unavailable');
+    }
+  });
   app.get('/openapi.json', async () => openApiDocument);
   if (cfg.METRICS_TOKEN && metrics) app.get('/metrics', async (req, reply) => {
     if (!validMetricsToken(cfg.METRICS_TOKEN!, req.headers.authorization)) return reply.code(401).send({ error: 'unauthorized' });
@@ -72,7 +90,19 @@ export async function buildServer(cfg: Config, store: DeliveryStore, api?: ApiDe
       deliveryLog.info('duplicate webhook delivery ignored');
       return reply.code(200).send({ duplicate: true });
     }
-    await store.enqueue(id, event, payload);
+    try {
+      await store.enqueue(id, event, payload);
+    } catch (e) {
+      // The id was already stored as seen. Release it, or the redelivery would be acknowledged as a duplicate and the event lost.
+      deliveryLog.error({ err: e }, 'webhook enqueue failed; releasing delivery id for redelivery');
+      try {
+        await store.remove(id);
+      } catch (removeErr) {
+        deliveryLog.error({ err: removeErr }, 'could not release webhook delivery id; its redelivery will be treated as a duplicate');
+      }
+      // 5xx tells GitHub the delivery failed, so it is redelivered
+      return reply.code(503).send({ error: { code: 'queue_unavailable', message: 'webhook could not be queued; redeliver' } });
+    }
     deliveryLog.info('webhook delivery queued');
     return reply.code(202).send({ queued: true });
   });

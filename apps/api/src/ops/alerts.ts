@@ -37,6 +37,17 @@ export async function collectAlerts(a: AlertInputs): Promise<string[]> {
   const stale = await a.db.dispute.count({ where: { status: { in: [DisputeStatus.REQUESTED, DisputeStatus.OPENED_ONCHAIN] }, createdAt: { lt: new Date(now.getTime() - DISPUTE_REVIEW_HOURS * HOUR_MS) } } });
   if (stale > 0) out.push(`${stale} dispute(s) older than ${DISPUTE_REVIEW_HOURS} h — see ${RUNBOOK_URL}#alert-disputes-overdue`);
 
+  // Payouts submitted to the network that never settled: the tx is probably stuck or dropped (#87).
+  const staleMinutes = a.submittedStaleMinutes ?? 10;
+  const stuck = await a.db.payout.findMany({
+    where: { status: 'SUBMITTED', updatedAt: { lt: new Date(now.getTime() - staleMinutes * 60_000) } },
+    select: { bountyId: true, txHash: true },
+    orderBy: { updatedAt: 'asc' },
+  });
+  for (const p of stuck) {
+    out.push(`Payout for bounty ${p.bountyId} has been SUBMITTED for over ${staleMinutes} min without settling (tx ${p.txHash ?? 'unknown'}) — see ${RUNBOOK_URL}#alert-payouts-stuck-submitted`);
+  }
+
   // merged-but-unpaid PRs whose refund window opens within 72 h: the arbiter may need to act
   const risky = await a.db.payout.findMany({
     where: { status: { in: ['PENDING_WALLET', 'AWAITING_MAINTAINER', 'FAILED'] }, bounty: { status: 'OPEN', deadline: { lt: new Date(now.getTime() + 72 * HOUR_MS) } } },
